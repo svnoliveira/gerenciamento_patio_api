@@ -84,40 +84,48 @@ class QueueEntryListCreateView(ListCreateAPIView):
             return [IsAuthenticatedNotViewer()]
         return [AllowAny()]
 
+    def _is_live_request(self):
+        return (
+            self.request.method == "GET"
+            and self.request.query_params.get("live") == "true"
+        )
+
+    def _is_staff(self):
+        user = self.request.user
+        return user.is_authenticated and (
+            user.is_superuser
+            or user.role in (User.Role.ADMIN, User.Role.OPERATOR, User.Role.VIEWER)
+        )
+
     def get_queryset(self):
         user = self.request.user
         queryset = QueueEntry.objects.all()
 
-        is_live_queue_request = bool(
-            self.request.query_params.get("status_in")
-            or self.request.query_params.get("status")
-        )
-
         if (
             user.is_authenticated
             and user.role == User.Role.COMPANY
-            and not is_live_queue_request
+            and not self._is_live_request()
         ):
             if not user.company:
                 return queryset.none()
-            queryset = queryset.filter(company_name=user.company.name)
+            return queryset.filter(company_name=user.company.name)
 
         return queryset
 
     def get_serializer_class(self):
         user = self.request.user
-        is_live_queue_request = bool(self.request.query_params.get("status_in"))
 
-        if is_live_queue_request and not (
+        if self._is_staff():
+            return QueueEntrySerializer
+
+        if (
             user.is_authenticated
-            and (
-                user.is_superuser
-                or user.role in (User.Role.ADMIN, User.Role.OPERATOR, User.Role.VIEWER)
-            )
+            and user.role == User.Role.COMPANY
+            and not self._is_live_request()
         ):
-            return QueueEntryPublicSerializer
+            return QueueEntrySerializer
 
-        return QueueEntrySerializer
+        return QueueEntryPublicSerializer
 
     def perform_create(self, serializer):
         serializer.save(registered_by=self.request.user)
